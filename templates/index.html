@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DDR Report Generator</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.min.css" />
+  <style>
+    :root { --brand:#1a3c5e; --accent:#e8903a; --surface:#f4f6fb; }
+    body { background:var(--surface); font-family:'Segoe UI',sans-serif; color:#1e2533; }
+
+    /* Navbar */
+    .navbar { background:var(--brand) !important; }
+    .navbar-brand { font-weight:700; letter-spacing:.03em; color:#fff !important; }
+    .navbar-brand span { color:var(--accent); }
+
+    /* Drop zones */
+    .drop-zone {
+      border:2px dashed #c5cedc; border-radius:10px;
+      padding:2rem 1rem; text-align:center; cursor:pointer;
+      transition:border-color .2s, background .2s;
+    }
+    .drop-zone:hover { border-color:var(--accent); background:#fff8f2; }
+    .drop-zone.has-file { border-color:var(--accent); background:#fff8f2; }
+    .drop-zone .bi { font-size:2rem; color:#8898aa; }
+    .drop-zone.has-file .bi { color:var(--accent); }
+
+    /* Section cards */
+    .section-card { border-left:4px solid var(--accent) !important; border-radius:8px; }
+    .section-title { font-size:.68rem; text-transform:uppercase; letter-spacing:.1em; color:#8898aa; font-weight:700; }
+
+    /* Severity badges */
+    .sev-low      { background:#198754; }
+    .sev-medium   { background:#fd7e14; }
+    .sev-high     { background:#dc3545; }
+    .sev-critical { background:#6f1c1c; }
+
+    /* History */
+    .history-item { cursor:pointer; transition:background .15s; }
+    .history-item:hover, .history-item.active { background:#dde8f5; }
+
+    /* Spinner overlay */
+    .overlay {
+      position:fixed; inset:0; background:rgba(255,255,255,.82);
+      display:flex; flex-direction:column; align-items:center; justify-content:center; z-index:9999;
+    }
+
+    /* Images */
+    .thumb-img { max-height:180px; max-width:100%; object-fit:contain; border-radius:6px; border:1px solid #dee2e6; }
+
+    @media print { .no-print { display:none !important; } }
+  </style>
+</head>
+<body>
+{% raw %}
+<div id="app">
+
+  <!-- Navbar -->
+  <nav class="navbar px-4 py-3 no-print">
+    <span class="navbar-brand"><i class="bi bi-clipboard2-pulse me-2"></i>DDR <span>Generator</span></span>
+    <button class="btn btn-sm btn-outline-light" v-if="view==='report'" @click="reset">
+      <i class="bi bi-plus-lg me-1"></i>New Report
+    </button>
+  </nav>
+
+  <!-- Loading overlay -->
+  <div class="overlay" v-if="loading">
+    <div class="spinner-border text-primary mb-3" style="width:3rem;height:3rem;"></div>
+    <div class="fw-semibold fs-6">Generating DDR Report…</div>
+    <div class="text-muted small mt-1">Analysing documents with AI</div>
+  </div>
+
+  <div class="container py-4" style="max-width:900px">
+
+    <!-- ════════════════ UPLOAD VIEW ════════════════ -->
+    <div v-if="view==='upload'">
+
+      <div class="mb-4">
+        <h5 class="fw-bold mb-1">Upload Inspection Documents</h5>
+        <p class="text-muted small mb-0">Upload both PDFs to generate a Detailed Diagnostic Report.</p>
+      </div>
+
+      <!-- Inspection PDF -->
+      <div class="mb-3">
+        <label class="form-label fw-semibold">Inspection Report <span class="text-danger">*</span></label>
+        <div class="drop-zone" :class="{'has-file': files.inspection}" @click="$refs.inspInput.click()">
+          <i class="bi" :class="files.inspection ? 'bi-file-earmark-check-fill' : 'bi-file-earmark-arrow-up'"></i>
+          <div class="mt-2 small fw-semibold" v-if="files.inspection">{{ files.inspection.name }}</div>
+          <div class="mt-2 small text-muted" v-else>Click to choose Inspection PDF</div>
+        </div>
+        <input ref="inspInput" type="file" accept=".pdf" class="d-none" @change="onFile('inspection',$event)" />
+      </div>
+
+      <!-- Thermal PDF -->
+      <div class="mb-4">
+        <label class="form-label fw-semibold">Thermal Report <span class="text-danger">*</span></label>
+        <div class="drop-zone" :class="{'has-file': files.thermal}" @click="$refs.thermInput.click()">
+          <i class="bi" :class="files.thermal ? 'bi-file-earmark-check-fill' : 'bi-file-earmark-arrow-up'"></i>
+          <div class="mt-2 small fw-semibold" v-if="files.thermal">{{ files.thermal.name }}</div>
+          <div class="mt-2 small text-muted" v-else>Click to choose Thermal PDF</div>
+        </div>
+        <input ref="thermInput" type="file" accept=".pdf" class="d-none" @change="onFile('thermal',$event)" />
+      </div>
+
+      <div v-if="error" class="alert alert-danger py-2 small">{{ error }}</div>
+
+      <button class="btn btn-primary w-100 py-2 fw-semibold"
+              :disabled="!files.inspection || !files.thermal"
+              @click="generate">
+        <i class="bi bi-stars me-2"></i>Generate DDR Report
+      </button>
+
+      <!-- Past reports -->
+      <div v-if="history.length" class="mt-5">
+        <h6 class="fw-bold mb-3">Past Reports</h6>
+        <div class="list-group">
+          <div class="list-group-item list-group-item-action history-item d-flex justify-content-between align-items-center py-3"
+               v-for="r in history" :key="r.id" @click="loadReport(r.id)">
+            <div>
+              <div class="fw-semibold small">#{{ r.id }} — {{ r.inspection_filename }}</div>
+              <div class="text-muted" style="font-size:.72rem">{{ fmt(r.created_at) }}</div>
+            </div>
+            <span class="badge bg-success">Done</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ════════════════ REPORT VIEW ════════════════ -->
+    <div v-if="view==='report' && ddr">
+
+      <!-- Top bar -->
+      <div class="d-flex align-items-start justify-content-between mb-4 no-print flex-wrap gap-2">
+        <div>
+          <h5 class="fw-bold mb-0">Detailed Diagnostic Report</h5>
+          <div class="text-muted small">Generated {{ fmt(reportDate) }}</div>
+        </div>
+        <div class="d-flex gap-2">
+          <button class="btn btn-sm btn-outline-secondary" @click="reset"><i class="bi bi-arrow-left me-1"></i>Back</button>
+          <!-- FIX 1: Cannot call window.print() directly in Vue template; use a method instead -->
+          <button class="btn btn-sm btn-outline-primary" @click="printReport"><i class="bi bi-printer me-1"></i>Print</button>
+        </div>
+      </div>
+
+      <!-- 1. Summary -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-2">1. Property Issue Summary</div>
+        <p class="mb-0">{{ ddr.property_issue_summary }}</p>
+      </div>
+
+      <!-- 2. Area-wise Observations -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-3">2. Area-wise Observations</div>
+        <div v-for="(obs, i) in ddr.area_observations" :key="i"
+             class="mb-4 pb-3" :class="{'border-bottom': i < ddr.area_observations.length-1}">
+          <div class="fw-semibold mb-1">
+            <i class="bi bi-geo-alt-fill text-warning me-1"></i>{{ obs.area }}
+          </div>
+          <p class="small mb-2">{{ obs.observation }}</p>
+          <!-- Images matched by hint -->
+          <template v-if="obs.image_hint !== 'none'">
+            <div v-if="imgList(obs.image_hint).length" class="d-flex flex-wrap gap-2 mt-2">
+              <img v-for="(img,j) in imgList(obs.image_hint).slice(0,2)" :key="j"
+                   :src="'data:image/'+img.ext+';base64,'+img.b64"
+                   class="thumb-img" :alt="img.name" />
+            </div>
+            <div v-else class="text-muted small fst-italic mt-1">Image Not Available</div>
+          </template>
+        </div>
+      </div>
+
+      <!-- 3. Root Cause -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-2">3. Probable Root Cause</div>
+        <p class="mb-0">{{ ddr.probable_root_cause }}</p>
+      </div>
+
+      <!-- 4. Severity -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-2">4. Severity Assessment</div>
+        <div class="d-flex align-items-start gap-3 flex-wrap">
+          <span class="badge fs-6 px-3 py-2 text-white"
+                :class="'sev-'+ddr.severity_assessment.level.toLowerCase()">
+            {{ ddr.severity_assessment.level }}
+          </span>
+          <p class="mb-0 small">{{ ddr.severity_assessment.reasoning }}</p>
+        </div>
+      </div>
+
+      <!-- 5. Recommended Actions -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-2">5. Recommended Actions</div>
+        <ol class="mb-0 ps-3">
+          <li v-for="(a,i) in ddr.recommended_actions" :key="i" class="mb-1 small">{{ a }}</li>
+        </ol>
+      </div>
+
+      <!-- 6. Additional Notes -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-2">6. Additional Notes</div>
+        <!-- FIX 2: Python's "or" is invalid in Vue/JS templates; use "||" instead -->
+        <p class="mb-0 small">{{ ddr.additional_notes || 'Not Available' }}</p>
+      </div>
+
+      <!-- 7. Missing / Unclear -->
+      <div class="card border-0 shadow-sm section-card mb-3 p-4">
+        <div class="section-title mb-2">7. Missing or Unclear Information</div>
+        <ul class="mb-0 ps-3" v-if="ddr.missing_or_unclear && ddr.missing_or_unclear.length">
+          <li v-for="(m,i) in ddr.missing_or_unclear" :key="i" class="small">{{ m }}</li>
+        </ul>
+        <p v-else class="mb-0 small text-muted">None identified.</p>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/vue@3/dist/vue.global.prod.js"></script>
+<script>
+const API = "/api";
+const { createApp } = Vue;
+
+createApp({
+  data() {
+    return {
+      view: "upload",
+      loading: false,
+      error: null,
+      files: { inspection: null, thermal: null },
+      ddr: null,
+      images: null,
+      reportDate: null,
+      history: [],
+    };
+  },
+  mounted() { this.fetchHistory(); },
+  methods: {
+    onFile(type, e) { this.files[type] = e.target.files[0] || null; },
+
+    async generate() {
+      this.error = null;
+      this.loading = true;
+      try {
+        const fd = new FormData();
+        fd.append("inspection", this.files.inspection);
+        fd.append("thermal", this.files.thermal);
+        const res  = await fetch(`${API}/generate`, { method:"POST", body:fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Server error");
+        this.ddr = data.ddr;
+        this.images = data.images;
+        this.reportDate = new Date().toISOString();
+        this.view = "report";
+        this.fetchHistory();
+      } catch(err) {
+        this.error = err.message;
+      } finally {
+        this.loading = false;
+      }
+    },
+
+    async loadReport(id) {
+      this.loading = true;
+      try {
+        const res  = await fetch(`${API}/reports/${id}`);
+        const data = await res.json();
+        this.ddr = data.ddr;
+        this.images = data.images;
+        this.reportDate = data.created_at;
+        this.view = "report";
+      } finally { this.loading = false; }
+    },
+
+    async fetchHistory() {
+      try {
+        const res = await fetch(`${API}/reports`);
+        this.history = await res.json();
+      } catch {}
+    },
+
+    imgList(hint) {
+      if (!this.images) return [];
+      return (this.images[hint] || []);
+    },
+
+    fmt(iso) {
+      if (!iso) return "";
+      return new Date(iso).toLocaleString();
+    },
+
+    // FIX 1: Added printReport method — window is not directly accessible in Vue templates
+    printReport() {
+      window.print();
+    },
+
+    reset() {
+      this.view = "upload";
+      this.ddr = null;
+      this.images = null;
+      this.files = { inspection: null, thermal: null };
+      this.error = null;
+    },
+  },
+}).mount("#app");
+</script>
+{% endraw %}
+</body>
+</html>
